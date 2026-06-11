@@ -33,5 +33,47 @@
     "dingtalk_timeout_seconds": 10,
     "dingtalk_max_retries": 3,
     "dingtalk_retry_interval_seconds": 30
+  },
+  "fouling": {
+    "check_interval_seconds": 120,
+    "efficiency_drop_threshold": 0.15,
+    "design_heat_transfer_coeff": 5000.0,
+    "cp_fluid": 4.18,
+    "design_temp_diff": 17.0,
+    "design_flow_rate": 8.0,
+    "smoothing_window_size": 5,
+    "min_load_ratio": 0.3,
+    "normalization_enabled": true
+  },
+  "free_cooling": {
+    "check_interval_seconds": 60,
+    "wet_bulb_threshold": 10.0,
+    "min_approach_temp": 5.0,
+    "energy_saving_ratio": 0.6,
+    "auto_switch_enabled": false,
+    "modbus_command_address": 100,
+    "modbus_command_value": 1,
+    "hysteresis_margin": 2.0,
+    "min_switch_interval_seconds": 1800
+  },
+  "life_prediction": {
+    "check_interval_seconds": 300,
+    "default_shape": 2.5,
+    "default_scale": 60000.0,
+    "overhaul_threshold": 0.20,
+    "vibration_baseline": 2.0,
+    "vector_weight": 0.15,
+    "prior_shape": 2.0,
+    "prior_scale": 55000.0,
+    "prior_weight": 0.5,
+    "min_data_points": 10
+  },
+  "carbon": {
+    "calculate_interval_seconds": 300,
+    "emission_factor": 0.5810,
+    "default_emission_factor": 0.5810,
+    "annual_quota": 5000.0,
+    "credit_price_per_ton": 55.0,
+    "quota_warning_threshold": 0.80
   }
 }

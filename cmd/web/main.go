@@ -9,6 +9,10 @@ import (
 	"sync"
 
 	"dc-cooling-platform/backend"
+	cdu_fouling_monitor "dc-cooling-platform/backend/cdu_fouling_monitor"
+	carbon_tracker "dc-cooling-platform/backend/carbon_tracker"
+	free_cooling_controller "dc-cooling-platform/backend/free_cooling_controller"
+	life_predictor "dc-cooling-platform/backend/life_predictor"
 
 	"github.com/gorilla/mux"
 	"github.com/gorilla/websocket"
@@ -105,7 +109,7 @@ func handleWebSocket(hub *WebSocketHub, w http.ResponseWriter, r *http.Request) 
 	}()
 }
 
-func eventRouter(ctx context.Context, hub *WebSocketHub, gateway *backend.ModbusGateway, calculator *backend.PUECalculator, optimizer *backend.CoolingOptimizer, notifier *backend.AlarmNotifier) {
+func eventRouter(ctx context.Context, hub *WebSocketHub, gateway *backend.ModbusGateway, calculator *backend.PUECalculator, optimizer *backend.CoolingOptimizer, notifier *backend.AlarmNotifier, foulingDetector *cdu_fouling_monitor.FoulingDetector, freeCoolingMgr *free_cooling_controller.FreeCoolingManager, lifePred *life_predictor.LifePredictor, carbonTrk *carbon_tracker.CarbonTracker) {
 	telemetryOut := gateway.Output()
 	pueOut := calculator.Output()
 	suggestionOut := optimizer.Output()
@@ -113,6 +117,10 @@ func eventRouter(ctx context.Context, hub *WebSocketHub, gateway *backend.Modbus
 	telemetryIn := notifier.TelemetryCh()
 	pueIn := notifier.PUECh()
 	triggerCh := optimizer.TriggerCh()
+	foulingOut := foulingDetector.Output()
+	freeCoolingOut := freeCoolingMgr.Output()
+	lifeOut := lifePred.Output()
+	carbonOut := carbonTrk.Output()
 
 	for {
 		select {
@@ -155,6 +163,22 @@ func eventRouter(ctx context.Context, hub *WebSocketHub, gateway *backend.Modbus
 			}
 			msg, _ := json.Marshal(backend.WSMessage{Type: "alarm", Data: alarms})
 			hub.broadcast <- msg
+
+		case foulingAssessments := <-foulingOut:
+			msg, _ := json.Marshal(backend.WSMessage{Type: "fouling_warning", Data: foulingAssessments})
+			hub.broadcast <- msg
+
+		case freeCoolingStatus := <-freeCoolingOut:
+			msg, _ := json.Marshal(backend.WSMessage{Type: "free_cooling", Data: freeCoolingStatus})
+			hub.broadcast <- msg
+
+		case lifePredictions := <-lifeOut:
+			msg, _ := json.Marshal(backend.WSMessage{Type: "life_prediction", Data: lifePredictions})
+			hub.broadcast <- msg
+
+		case carbonRecord := <-carbonOut:
+			msg, _ := json.Marshal(backend.WSMessage{Type: "carbon_update", Data: carbonRecord})
+			hub.broadcast <- msg
 		}
 	}
 }
@@ -162,10 +186,13 @@ func eventRouter(ctx context.Context, hub *WebSocketHub, gateway *backend.Modbus
 func main() {
 	cfg := backend.LoadConfig()
 
-	if err := backend.InitDB(cfg); err != nil {
+	db, err := backend.InitDBReturnDB(cfg)
+	if err != nil {
 		log.Fatal("Database initialization failed:", err)
 	}
 	defer backend.CloseDB()
+
+	backend.SetAPIDB(db)
 
 	hub := NewWebSocketHub()
 	go hub.Run()
@@ -174,6 +201,15 @@ func main() {
 	calculator := backend.NewPUECalculator(cfg)
 	optimizer := backend.NewCoolingOptimizer(cfg)
 	notifier := backend.NewAlarmNotifier(cfg)
+	foulingDetector := cdu_fouling_monitor.NewFoulingDetector(db, cfg.Fouling)
+	fcCfg := cfg.FreeCooling
+	fcCfg.ModbusHost = cfg.ModbusHost
+	fcCfg.ModbusPort = cfg.ModbusPort
+	freeCoolingMgr := free_cooling_controller.NewFreeCoolingManager(db, fcCfg, backend.GetCoolingTotalPower)
+	lifePred := life_predictor.NewLifePredictor(db, cfg.LifePrediction)
+	carbonTrk := carbon_tracker.NewCarbonTracker(db, cfg.Carbon, backend.GetCoolingTotalPower)
+
+	backend.SetCarbonTracker(carbonTrk)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -182,16 +218,17 @@ func main() {
 	go calculator.Run(ctx)
 	go optimizer.Run(ctx)
 	go notifier.Run(ctx)
-	go eventRouter(ctx, hub, gateway, calculator, optimizer, notifier)
+	go foulingDetector.Run(ctx)
+	go freeCoolingMgr.Run(ctx)
+	go lifePred.Run(ctx)
+	go carbonTrk.Run(ctx)
+	go eventRouter(ctx, hub, gateway, calculator, optimizer, notifier, foulingDetector, freeCoolingMgr, lifePred, carbonTrk)
 
 	r := mux.NewRouter()
-
 	r.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
 		handleWebSocket(hub, w, r)
 	})
-
 	r.Handle("/metrics", backend.PrometheusHandler())
-
 	r.HandleFunc("/debug/pprof/", pprof.Index)
 	r.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
 	r.HandleFunc("/debug/pprof/profile", pprof.Profile)
@@ -211,9 +248,20 @@ func main() {
 	api.HandleFunc("/alarms", backend.HandleGetAlarms).Methods("GET")
 	api.HandleFunc("/alarms/{id}/ack", backend.HandleAcknowledgeAlarm).Methods("POST")
 	api.HandleFunc("/alarms/counts", backend.HandleGetAlarmCounts).Methods("GET")
+	api.HandleFunc("/fouling/status", backend.HandleGetFoulingStatus).Methods("GET")
+	api.HandleFunc("/fouling/history", backend.HandleGetFoulingHistory).Methods("GET")
+	api.HandleFunc("/free-cooling/status", backend.HandleGetFreeCooling).Methods("GET")
+	api.HandleFunc("/free-cooling/history", backend.HandleGetFreeCoolingHistory).Methods("GET")
+	api.HandleFunc("/free-cooling/switch", backend.HandleSwitchFreeCooling).Methods("POST")
+	api.HandleFunc("/life-predictions", backend.HandleGetLifePredictions).Methods("GET")
+	api.HandleFunc("/life-predictions/{id}", backend.HandleGetLifePredictionByDevice).Methods("GET")
+	api.HandleFunc("/work-orders", backend.HandleGetWorkOrders).Methods("GET")
+	api.HandleFunc("/carbon/current", backend.HandleGetCarbonCurrent).Methods("GET")
+	api.HandleFunc("/carbon/trend", backend.HandleGetCarbonTrend).Methods("GET")
+	api.HandleFunc("/carbon/credit-suggestions", backend.HandleGetCarbonCreditSuggestions).Methods("GET")
+	api.HandleFunc("/carbon/emission-factor", backend.HandleUpdateEmissionFactor).Methods("PUT")
 
 	r.PathPrefix("/").Handler(http.FileServer(http.Dir("./frontend/")))
-
 	handler := backend.GzipMiddleware(backend.MetricsMiddleware(r))
 
 	srv := &http.Server{
@@ -222,8 +270,6 @@ func main() {
 	}
 
 	log.Println("Server starting on port", cfg.HTTPPort)
-	log.Println("pprof:   http://localhost:" + cfg.HTTPPort + "/debug/pprof/")
-	log.Println("metrics: http://localhost:" + cfg.HTTPPort + "/metrics")
 	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal("Server error:", err)
 	}

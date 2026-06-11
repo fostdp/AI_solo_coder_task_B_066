@@ -38,6 +38,13 @@ func InitDB(cfg *Config) error {
 	return nil
 }
 
+func InitDBReturnDB(cfg *Config) (*sql.DB, error) {
+	if err := InitDB(cfg); err != nil {
+		return nil, err
+	}
+	return db, nil
+}
+
 func GetDB() *sql.DB {
 	return db
 }

@@ -165,6 +165,8 @@
 <button class="tab-btn" data-tab="pue-trend">PUE趋势</button>
 <button class="tab-btn" data-tab="sankey">冷量分布</button>
 <button class="tab-btn" data-tab="ranking">能效排行</button>
+<button class="tab-btn" data-tab="free-cooling">自然冷却</button>
+<button class="tab-btn" data-tab="carbon">碳排监测</button>
 </div>
 <div class="tab-content">
 <div class="tab-panel active" id="tab-scene3d">
@@ -191,6 +193,8 @@
 <tbody></tbody>
 </table>
 </div>
+<div class="tab-panel" id="tab-free-cooling"><div class="free-cooling-container" id="free-cooling-container"></div></div>
+<div class="tab-panel" id="tab-carbon"><div id="carbon-stats" class="carbon-stat-row"></div><canvas id="carbon-chart"></canvas></div>
 </div>
 </main>
 
@@ -202,6 +206,14 @@
 <div class="sidebar-section">
 <div class="sidebar-title">优化建议</div>
 <div id="suggestion-panel"></div>
+</div>
+<div class="sidebar-section">
+<div class="sidebar-title">CDU结垢预警</div>
+<div id="fouling-panel"></div>
+</div>
+<div class="sidebar-section">
+<div class="sidebar-title">设备寿命预测</div>
+<div id="life-prediction-panel"></div>
 </div>
 </aside>
 </div>
@@ -225,6 +237,10 @@
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script src="static/js/cooling_3d.js"></script>
 <script src="static/js/pue_dashboard.js"></script>
+<script src="static/js/cdu_fouling_panel.js"></script>
+<script src="static/js/free_cooling_panel.js"></script>
+<script src="static/js/life_prediction_panel.js"></script>
+<script src="static/js/carbon_panel.js"></script>
 <script src="static/js/app.js"></script>
 </body>
 </html>

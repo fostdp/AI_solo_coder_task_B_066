@@ -292,9 +292,139 @@ ALTER TABLE it_power_readings SET (
 );
 SELECT add_compression_policy('it_power_readings', INTERVAL '14 days');
 
+CREATE TABLE IF NOT EXISTS cdu_fouling_assessments (
+    time TIMESTAMPTZ NOT NULL,
+    device_id INT REFERENCES devices(id),
+    supply_temp FLOAT,
+    return_temp FLOAT,
+    flow_rate FLOAT,
+    design_efficiency FLOAT,
+    current_efficiency FLOAT,
+    efficiency_drop FLOAT,
+    fouling_factor FLOAT,
+    needs_cleaning BOOLEAN DEFAULT FALSE,
+    cleaning_urgency VARCHAR(16) DEFAULT ''
+);
+SELECT create_hypertable('cdu_fouling_assessments', 'time', chunk_time_interval => INTERVAL '1 day', migrate_data => TRUE);
+
+CREATE TABLE IF NOT EXISTS free_cooling_status (
+    time TIMESTAMPTZ NOT NULL,
+    outdoor_wet_bulb_temp FLOAT,
+    cooling_water_return_temp FLOAT,
+    approach_temp FLOAT,
+    is_free_cooling_viable BOOLEAN DEFAULT FALSE,
+    estimated_saving_kw FLOAT,
+    estimated_saving_pct FLOAT,
+    current_mode VARCHAR(32) DEFAULT 'mechanical',
+    recommended_mode VARCHAR(32),
+    switch_command_sent BOOLEAN DEFAULT FALSE
+);
+SELECT create_hypertable('free_cooling_status', 'time', chunk_time_interval => INTERVAL '1 day', migrate_data => TRUE);
+
+CREATE TABLE IF NOT EXISTS equipment_runtime_stats (
+    device_id INT PRIMARY KEY REFERENCES devices(id),
+    cumulative_run_hours FLOAT DEFAULT 0,
+    start_stop_cycles INT DEFAULT 0,
+    last_vibration FLOAT DEFAULT 0,
+    last_updated TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS equipment_life_predictions (
+    time TIMESTAMPTZ NOT NULL,
+    device_id INT REFERENCES devices(id),
+    cumulative_run_hours FLOAT,
+    start_stop_cycles INT,
+    vibration_trend FLOAT,
+    weibull_shape FLOAT,
+    weibull_scale FLOAT,
+    failure_probability FLOAT,
+    remaining_life_pct FLOAT,
+    estimated_remaining_hours FLOAT,
+    needs_overhaul BOOLEAN DEFAULT FALSE,
+    work_order_generated BOOLEAN DEFAULT FALSE
+);
+SELECT create_hypertable('equipment_life_predictions', 'time', chunk_time_interval => INTERVAL '7 days', migrate_data => TRUE);
+
+CREATE TABLE IF NOT EXISTS carbon_emission_records (
+    time TIMESTAMPTZ NOT NULL,
+    total_power_kw FLOAT NOT NULL,
+    emission_factor FLOAT NOT NULL,
+    emission_rate FLOAT NOT NULL,
+    cumulative_emission FLOAT NOT NULL,
+    carbon_quota FLOAT,
+    quota_remaining FLOAT,
+    quota_exceeded BOOLEAN DEFAULT FALSE,
+    carbon_intensity FLOAT
+);
+SELECT create_hypertable('carbon_emission_records', 'time', chunk_time_interval => INTERVAL '1 day', migrate_data => TRUE);
+
+CREATE TABLE IF NOT EXISTS carbon_credit_suggestions (
+    id SERIAL PRIMARY KEY,
+    time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    excess_emission FLOAT,
+    credits_needed FLOAT,
+    estimated_cost FLOAT,
+    reason TEXT,
+    status VARCHAR(16) DEFAULT 'pending'
+);
+
+CREATE TABLE IF NOT EXISTS maintenance_work_orders (
+    id SERIAL PRIMARY KEY,
+    time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    device_id INT REFERENCES devices(id),
+    order_type VARCHAR(64) NOT NULL,
+    priority VARCHAR(16) NOT NULL,
+    reason TEXT,
+    remaining_pct FLOAT,
+    status VARCHAR(16) DEFAULT 'pending'
+);
+
+DO $$
+DECLARE
+    dev_id INT;
+BEGIN
+    FOR dev_id IN SELECT id FROM devices LOOP
+        INSERT INTO equipment_runtime_stats (device_id, cumulative_run_hours, start_stop_cycles, last_vibration)
+        VALUES (dev_id, 5000 + random() * 45000, 100 + floor(random() * 1900), 2.0);
+    END LOOP;
+END $$;
+
+CREATE INDEX idx_equipment_life_predictions_device_time ON equipment_life_predictions (device_id, time DESC);
+
+SELECT add_retention_policy('cdu_fouling_assessments', INTERVAL '90 days');
+SELECT add_retention_policy('free_cooling_status', INTERVAL '365 days');
+SELECT add_retention_policy('equipment_life_predictions', INTERVAL '365 days');
+SELECT add_retention_policy('carbon_emission_records', INTERVAL '365 days');
+
+ALTER TABLE cdu_fouling_assessments SET (
+    timescaledb.compress,
+    timescaledb.compress_segmentby = 'device_id',
+    timescaledb.compress_orderby = 'time DESC'
+);
+SELECT add_compression_policy('cdu_fouling_assessments', INTERVAL '7 days');
+
+ALTER TABLE free_cooling_status SET (
+    timescaledb.compress,
+    timescaledb.compress_orderby = 'time DESC'
+);
+SELECT add_compression_policy('free_cooling_status', INTERVAL '14 days');
+
+ALTER TABLE carbon_emission_records SET (
+    timescaledb.compress,
+    timescaledb.compress_orderby = 'time DESC'
+);
+SELECT add_compression_policy('carbon_emission_records', INTERVAL '14 days');
+
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'pue_records' AND column_name = 'distribution_loss') THEN
         ALTER TABLE pue_records ADD COLUMN distribution_loss FLOAT NOT NULL DEFAULT 0;
     END IF;
 END $$;
+
+ALTER TABLE cdu_fouling_assessments ADD COLUMN IF NOT EXISTS normalized_efficiency FLOAT DEFAULT 0;
+ALTER TABLE cdu_fouling_assessments ADD COLUMN IF NOT EXISTS smoothed_efficiency FLOAT DEFAULT 0;
+ALTER TABLE cdu_fouling_assessments ADD COLUMN IF NOT EXISTS load_ratio FLOAT DEFAULT 0;
+ALTER TABLE equipment_life_predictions ADD COLUMN IF NOT EXISTS data_point_count INT DEFAULT 0;
+ALTER TABLE equipment_life_predictions ADD COLUMN IF NOT EXISTS confidence_level FLOAT DEFAULT 0;
+ALTER TABLE equipment_life_predictions ADD COLUMN IF NOT EXISTS prior_weight FLOAT DEFAULT 0;

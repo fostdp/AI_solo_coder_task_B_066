@@ -5,13 +5,18 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+
+	cdu_fouling_monitor "dc-cooling-platform/backend/cdu_fouling_monitor"
+	free_cooling_controller "dc-cooling-platform/backend/free_cooling_controller"
+	life_predictor "dc-cooling-platform/backend/life_predictor"
+	carbon_tracker "dc-cooling-platform/backend/carbon_tracker"
 )
 
 type ModbusConfig struct {
-	IdleTimeoutSeconds    int `json:"idle_timeout_seconds"`
-	MaxRetries            int `json:"max_retries"`
-	DialTimeoutSeconds    int `json:"dial_timeout_seconds"`
-	ReadTimeoutSeconds    int `json:"read_timeout_seconds"`
+	IdleTimeoutSeconds     int `json:"idle_timeout_seconds"`
+	MaxRetries             int `json:"max_retries"`
+	DialTimeoutSeconds     int `json:"dial_timeout_seconds"`
+	ReadTimeoutSeconds     int `json:"read_timeout_seconds"`
 	CollectIntervalSeconds int `json:"collect_interval_seconds"`
 }
 
@@ -48,20 +53,29 @@ type AlarmConfig struct {
 	DingTalkRetryIntervalSec int             `json:"dingtalk_retry_interval_seconds"`
 }
 
+type FoulingConfig = cdu_fouling_monitor.Config
+type FreeCoolingConfig = free_cooling_controller.Config
+type LifePredictionConfig = life_predictor.Config
+type CarbonConfig = carbon_tracker.Config
+
 type Config struct {
-	DBHost         string `json:"-"`
-	DBPort         string `json:"-"`
-	DBUser         string `json:"-"`
-	DBPassword     string `json:"-"`
-	DBName         string `json:"-"`
-	HTTPPort       string `json:"-"`
-	ModbusHost     string `json:"-"`
-	ModbusPort     string `json:"-"`
+	DBHost          string `json:"-"`
+	DBPort          string `json:"-"`
+	DBUser          string `json:"-"`
+	DBPassword      string `json:"-"`
+	DBName          string `json:"-"`
+	HTTPPort        string `json:"-"`
+	ModbusHost      string `json:"-"`
+	ModbusPort      string `json:"-"`
 	DingTalkWebhook string `json:"-"`
-	Modbus         ModbusConfig      `json:"modbus"`
-	PUE            PUEConfig         `json:"pue"`
+	Modbus         ModbusConfig       `json:"modbus"`
+	PUE            PUEConfig          `json:"pue"`
 	Optimization   OptimizationConfig `json:"optimization"`
-	Alarm          AlarmConfig       `json:"alarm"`
+	Alarm          AlarmConfig        `json:"alarm"`
+	Fouling        FoulingConfig      `json:"fouling"`
+	FreeCooling    FreeCoolingConfig  `json:"free_cooling"`
+	LifePrediction LifePredictionConfig `json:"life_prediction"`
+	Carbon         CarbonConfig       `json:"carbon"`
 }
 
 func LoadConfig() *Config {
@@ -109,6 +123,48 @@ func LoadConfig() *Config {
 			DingTalkTimeoutSeconds:   10,
 			DingTalkMaxRetries:       3,
 			DingTalkRetryIntervalSec: 30,
+		},
+		Fouling: FoulingConfig{
+			CheckIntervalSeconds:    120,
+			EfficiencyDropThreshold: 0.15,
+			DesignHeatTransferCoeff: 5000.0,
+			CPFluid:                 4.18,
+			DesignTempDiff:          17.0,
+			DesignFlowRate:          8.0,
+			SmoothingWindowSize:     5,
+			MinLoadRatio:            0.3,
+			NormalizationEnabled:    true,
+		},
+		FreeCooling: FreeCoolingConfig{
+			CheckIntervalSeconds:     60,
+			WetBulbThreshold:         10.0,
+			MinApproachTemp:          5.0,
+			EnergySavingRatio:        0.6,
+			AutoSwitchEnabled:        false,
+			ModbusCommandAddress:     100,
+			ModbusCommandValue:       1,
+			HysteresisMargin:         2.0,
+			MinSwitchIntervalSeconds: 1800,
+		},
+		LifePrediction: LifePredictionConfig{
+			CheckIntervalSeconds: 300,
+			DefaultShape:         2.5,
+			DefaultScale:         60000.0,
+			OverhaulThreshold:    0.20,
+			VibrationBaseline:    2.0,
+			VibrationWeight:      0.15,
+			PriorShape:           2.0,
+			PriorScale:           55000.0,
+			PriorWeight:          0.5,
+			MinDataPoints:        10,
+		},
+		Carbon: CarbonConfig{
+			CalculateIntervalSeconds: 300,
+			EmissionFactor:           0.5810,
+			DefaultEmissionFactor:    0.5810,
+			AnnualQuota:              5000.0,
+			CreditPricePerTon:        55.0,
+			QuotaWarningThreshold:    0.80,
 		},
 	}
 

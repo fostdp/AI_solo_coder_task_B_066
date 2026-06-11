@@ -1,6 +1,13 @@
 package backend
 
-import "time"
+import (
+	"time"
+
+	cdu_fouling_monitor "dc-cooling-platform/backend/cdu_fouling_monitor"
+	free_cooling_controller "dc-cooling-platform/backend/free_cooling_controller"
+	life_predictor "dc-cooling-platform/backend/life_predictor"
+	carbon_tracker "dc-cooling-platform/backend/carbon_tracker"
+)
 
 type Device struct {
 	ID                   int     `json:"id"`
@@ -79,9 +86,9 @@ type WSMessage struct {
 }
 
 type DeviceLatestState struct {
-	Device     Device           `json:"device"`
-	Telemetry  DeviceTelemetry  `json:"telemetry"`
-	COPColor   string           `json:"cop_color"`
+	Device     Device          `json:"device"`
+	Telemetry  DeviceTelemetry `json:"telemetry"`
+	COPColor   string          `json:"cop_color"`
 }
 
 type SankeyNode struct {
@@ -110,3 +117,11 @@ type EfficiencyRanking struct {
 	AvgPower   float64 `json:"avg_power"`
 	COPColor   string  `json:"cop_color"`
 }
+
+type CDUFoulingAssessment = cdu_fouling_monitor.CDUFoulingAssessment
+type FreeCoolingStatus = free_cooling_controller.FreeCoolingStatus
+type EquipmentLifePrediction = life_predictor.EquipmentLifePrediction
+type MaintenanceWorkOrder = life_predictor.MaintenanceWorkOrder
+type CarbonEmissionRecord = carbon_tracker.CarbonEmissionRecord
+type CarbonCreditSuggestion = carbon_tracker.CarbonCreditSuggestion
+type ModbusCommand = free_cooling_controller.ModbusCommand

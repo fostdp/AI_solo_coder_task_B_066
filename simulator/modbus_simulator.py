@@ -14,13 +14,16 @@ class ModbusDevice:
         self.slave_id = slave_id
         self.device_type = device_type
         self.device_name = device_name
-        self.registers = [0] * 20
+        self.registers = [0] * 30
         self.running = True
         self.anomaly_prob = anomaly_prob
         self.low_cop = low_cop
         self.interval = interval
         self.anomaly_active = False
         self.anomaly_end_time = 0
+        self.cumulative_run_hours = 0.0
+        vibration_baselines = {'chiller': 2.0, 'cooling_tower': 1.5, 'precision_ac': 1.0, 'cdu': 0.8}
+        self.vibration_baseline = vibration_baselines.get(device_type, 1.0)
         self._init_registers()
 
     def _init_registers(self):
@@ -34,6 +37,13 @@ class ModbusDevice:
             self.registers[6] = int(4200.0 * 10)
             self.registers[7] = int(8.0 * 10)
             self.registers[8] = 1
+            self.registers[9] = int(2.0 * 100)
+            self.registers[10] = 0
+            self.registers[11] = 0
+            self.registers[12] = 0
+            self.registers[13] = 0
+            self.registers[14] = 0
+            self.registers[15] = 0
         elif self.device_type == 'cooling_tower':
             self.registers[0] = int(28.0 * 10)
             self.registers[1] = int(35.0 * 10)
@@ -44,6 +54,13 @@ class ModbusDevice:
             self.registers[6] = int(3500.0 * 10)
             self.registers[7] = int(30.0 * 10)
             self.registers[8] = 1
+            self.registers[9] = int(1.5 * 100)
+            self.registers[10] = 0
+            self.registers[11] = 0
+            self.registers[12] = 0
+            self.registers[13] = 0
+            self.registers[14] = 0
+            self.registers[15] = 0
         elif self.device_type == 'precision_ac':
             self.registers[0] = int(12.0 * 10)
             self.registers[1] = int(22.0 * 10)
@@ -54,6 +71,13 @@ class ModbusDevice:
             self.registers[6] = int(150.0 * 10)
             self.registers[7] = int(24.0 * 10)
             self.registers[8] = 1
+            self.registers[9] = int(1.0 * 100)
+            self.registers[10] = 0
+            self.registers[11] = 0
+            self.registers[12] = 0
+            self.registers[13] = 0
+            self.registers[14] = 0
+            self.registers[15] = 0
         elif self.device_type == 'cdu':
             self.registers[0] = int(18.0 * 10)
             self.registers[1] = int(35.0 * 10)
@@ -64,6 +88,13 @@ class ModbusDevice:
             self.registers[6] = int(200.0 * 10)
             self.registers[7] = int(20.0 * 10)
             self.registers[8] = 1
+            self.registers[9] = int(0.8 * 100)
+            self.registers[10] = 0
+            self.registers[11] = 0
+            self.registers[12] = 0
+            self.registers[13] = 0
+            self.registers[14] = 0
+            self.registers[15] = int(5000 * 100)
 
     def inject_anomaly(self, duration=300):
         self.anomaly_active = True
@@ -127,6 +158,34 @@ class ModbusDevice:
                 self.registers[5] = int(cop * 100)
                 self.registers[6] = int(noise(200.0, 15.0) * 10)
                 self.registers[7] = int(noise(20.0, 0.3) * 10)
+
+            vibration = self.vibration_baseline + random.uniform(-0.1, 0.1) * self.vibration_baseline
+            if random.random() < 0.02:
+                vibration += self.vibration_baseline * random.uniform(0.5, 1.0)
+            if self.anomaly_active:
+                vibration = self.vibration_baseline * random.uniform(2.0, 3.0)
+            self.registers[9] = int(vibration * 100)
+
+            self.cumulative_run_hours += self.interval / 3600.0
+            run_hours_x10 = int(self.cumulative_run_hours * 10)
+            self.registers[10] = (run_hours_x10 >> 16) & 0xFFFF
+            self.registers[11] = run_hours_x10 & 0xFFFF
+
+            if random.random() < 0.01:
+                self.registers[12] += 1
+
+            if self.device_type == 'cooling_tower':
+                wet_bulb = 5 + 8 * math.sin(cycle * 0.01) + random.uniform(-0.5, 0.5)
+                self.registers[13] = int(wet_bulb * 10)
+                self.registers[14] = int(100 * 10) if wet_bulb < 10 else 0
+            else:
+                self.registers[13] = 0
+                self.registers[14] = 0
+
+            if self.device_type == 'cdu':
+                self.registers[15] = int(5000 * 100)
+            else:
+                self.registers[15] = 0
 
             self.registers[8] = 1 if (not self.anomaly_active and random.random() > 0.005) else 0
             time.sleep(self.interval)

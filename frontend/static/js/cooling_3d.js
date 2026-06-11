@@ -78,6 +78,7 @@
         this.clickCallback = null;
         this.animationId = null;
         this.clock = new THREE.Clock();
+        this.foulingMeshes = [];
         this.init(containerId);
     }
 
@@ -283,6 +284,7 @@
             self.animationId = requestAnimationFrame(loop);
             self.controls.update();
             self.updateFlowParticles();
+            self.updateFoulingPulse();
             self.renderer.render(self.scene, self.camera);
         }
         loop();
@@ -370,6 +372,46 @@
         ctx.fillStyle = gradient;
         ctx.fillRect(0, 0, 32, 32);
         return new THREE.CanvasTexture(canvas);
+    };
+
+    Scene3D.prototype.highlightFoulingCDUs = function (foulingDevices) {
+        this.clearFoulingHighlights();
+        var self = this;
+        if (!foulingDevices || !foulingDevices.length) return;
+        foulingDevices.forEach(function (deviceId) {
+            var mesh = self.deviceMeshes[deviceId];
+            if (mesh) {
+                mesh.material.color.setHex(0xffd600);
+                mesh.material.emissive = new THREE.Color(0x332200);
+                mesh.userData.foulingWarning = true;
+                self.foulingMeshes.push(mesh);
+            }
+        });
+    };
+
+    Scene3D.prototype.clearFoulingHighlights = function () {
+        var self = this;
+        this.foulingMeshes.forEach(function (mesh) {
+            if (mesh && mesh.userData) {
+                mesh.userData.foulingWarning = false;
+                var cop = mesh.userData.cop;
+                if (cop != null) {
+                    mesh.material.color.setHex(copToColor(cop));
+                }
+                mesh.material.emissive = new THREE.Color(0x000000);
+                mesh.material.opacity = 0.85;
+            }
+        });
+        this.foulingMeshes = [];
+    };
+
+    Scene3D.prototype.updateFoulingPulse = function () {
+        this.foulingMeshes.forEach(function (mesh) {
+            if (mesh && mesh.userData && mesh.userData.foulingWarning) {
+                var opacity = 0.6 + 0.4 * (0.5 + 0.5 * Math.sin(Date.now() * 0.003));
+                mesh.material.opacity = opacity;
+            }
+        });
     };
 
     NS.Cooling3D = Scene3D;

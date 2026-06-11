@@ -8,7 +8,34 @@ import (
 	"strconv"
 
 	"github.com/gorilla/mux"
+
+	cdu_fouling_monitor "dc-cooling-platform/backend/cdu_fouling_monitor"
+	free_cooling_controller "dc-cooling-platform/backend/free_cooling_controller"
+	life_predictor "dc-cooling-platform/backend/life_predictor"
+	carbon_tracker "dc-cooling-platform/backend/carbon_tracker"
 )
+
+var apiDB *sql.DB
+
+func SetAPIDB(db *sql.DB) {
+	apiDB = db
+}
+
+var globalCarbonTracker *carbon_tracker.CarbonTracker
+
+func SetCarbonTracker(ct *carbon_tracker.CarbonTracker) {
+	globalCarbonTracker = ct
+}
+
+var loadedConfig *Config
+
+func SetLoadedConfig(cfg *Config) {
+	loadedConfig = cfg
+}
+
+func GetLoadedConfig() *Config {
+	return loadedConfig
+}
 
 func HandleGetDevices(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
@@ -268,4 +295,248 @@ func HandleGetAlarmCounts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	json.NewEncoder(w).Encode(result)
+}
+
+func HandleGetFoulingStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	result, err := cdu_fouling_monitor.GetCDUFoulingStatus(apiDB)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("get fouling status: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	json.NewEncoder(w).Encode(result)
+}
+
+func HandleGetFoulingHistory(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	deviceIDStr := r.URL.Query().Get("device_id")
+	if deviceIDStr == "" {
+		http.Error(w, "device_id is required", http.StatusBadRequest)
+		return
+	}
+	deviceID, err := strconv.Atoi(deviceIDStr)
+	if err != nil {
+		http.Error(w, "invalid device_id", http.StatusBadRequest)
+		return
+	}
+
+	hours := 24
+	if hoursStr := r.URL.Query().Get("hours"); hoursStr != "" {
+		if h, err := strconv.Atoi(hoursStr); err == nil {
+			hours = h
+		}
+	}
+
+	result, err := cdu_fouling_monitor.GetCDUFoulingHistory(apiDB, deviceID, hours)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("get fouling history: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	json.NewEncoder(w).Encode(result)
+}
+
+func HandleGetFreeCooling(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	result, err := free_cooling_controller.GetFreeCoolingStatus(apiDB)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("get free cooling: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	if result == nil {
+		http.Error(w, "no free cooling data found", http.StatusNotFound)
+		return
+	}
+
+	json.NewEncoder(w).Encode(result)
+}
+
+func HandleGetFreeCoolingHistory(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	hours := 24
+	if hoursStr := r.URL.Query().Get("hours"); hoursStr != "" {
+		if h, err := strconv.Atoi(hoursStr); err == nil {
+			hours = h
+		}
+	}
+
+	result, err := free_cooling_controller.GetFreeCoolingHistory(apiDB, hours)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("get free cooling history: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	json.NewEncoder(w).Encode(result)
+}
+
+func HandleSwitchFreeCooling(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	cfg := GetLoadedConfig()
+	if cfg == nil {
+		http.Error(w, "config not available", http.StatusInternalServerError)
+		return
+	}
+
+	status, err := free_cooling_controller.GetFreeCoolingStatus(apiDB)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("get free cooling status: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	if status == nil || !status.IsFreeCoolingViable {
+		http.Error(w, "free cooling not viable", http.StatusBadRequest)
+		return
+	}
+
+	cmd := free_cooling_controller.ModbusCommand{
+		SlaveID: 1,
+		Address: cfg.FreeCooling.ModbusCommandAddress,
+		Value:   cfg.FreeCooling.ModbusCommandValue,
+	}
+
+	if err := free_cooling_controller.SendModbusCommand(cfg.ModbusHost, cfg.ModbusPort, cmd); err != nil {
+		http.Error(w, fmt.Sprintf("send modbus command: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	db := GetDB()
+	if db != nil {
+		db.Exec(`UPDATE free_cooling_status SET switch_command_sent = true, current_mode = 'free_cooling' WHERE time = (SELECT MAX(time) FROM free_cooling_status)`)
+	}
+
+	json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "mode": "free_cooling"})
+}
+
+func HandleGetLifePredictions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	result, err := life_predictor.GetLifePredictions(apiDB)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("get life predictions: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	json.NewEncoder(w).Encode(result)
+}
+
+func HandleGetLifePredictionByDevice(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	vars := mux.Vars(r)
+	idStr, ok := vars["id"]
+	if !ok {
+		http.Error(w, "device id is required", http.StatusBadRequest)
+		return
+	}
+	deviceID, err := strconv.Atoi(idStr)
+	if err != nil {
+		http.Error(w, "invalid device id", http.StatusBadRequest)
+		return
+	}
+
+	result, err := life_predictor.GetLifePredictionByDevice(apiDB, deviceID)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("get life prediction: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	if result == nil {
+		http.Error(w, "no life prediction found", http.StatusNotFound)
+		return
+	}
+
+	json.NewEncoder(w).Encode(result)
+}
+
+func HandleGetWorkOrders(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	status := r.URL.Query().Get("status")
+
+	result, err := life_predictor.GetWorkOrders(apiDB, status)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("get work orders: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	json.NewEncoder(w).Encode(result)
+}
+
+func HandleGetCarbonCurrent(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	result, err := carbon_tracker.GetCarbonCurrent(apiDB)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("get carbon current: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	if result == nil {
+		http.Error(w, "no carbon data found", http.StatusNotFound)
+		return
+	}
+
+	json.NewEncoder(w).Encode(result)
+}
+
+func HandleGetCarbonTrend(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	hours := 24
+	if hoursStr := r.URL.Query().Get("hours"); hoursStr != "" {
+		if h, err := strconv.Atoi(hoursStr); err == nil {
+			hours = h
+		}
+	}
+
+	result, err := carbon_tracker.GetCarbonTrend(apiDB, hours)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("get carbon trend: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	json.NewEncoder(w).Encode(result)
+}
+
+func HandleGetCarbonCreditSuggestions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	result, err := carbon_tracker.GetCarbonCreditSuggestions(apiDB)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("get carbon credit suggestions: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	json.NewEncoder(w).Encode(result)
+}
+
+func HandleUpdateEmissionFactor(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	var req struct {
+		Factor float64 `json:"factor"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, fmt.Sprintf("invalid request: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	if globalCarbonTracker == nil {
+		http.Error(w, "carbon tracker not initialized", http.StatusInternalServerError)
+		return
+	}
+
+	if err := globalCarbonTracker.UpdateEmissionFactor(req.Factor); err != nil {
+		http.Error(w, fmt.Sprintf("update emission factor: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "factor": req.Factor})
 }

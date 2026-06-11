@@ -5,7 +5,9 @@
         '3d': { panel: 'tab-scene3d', btn: 'scene3d' },
         'pue': { panel: 'tab-pue-trend', btn: 'pue-trend' },
         'sankey': { panel: 'tab-sankey', btn: 'sankey' },
-        'ranking': { panel: 'tab-ranking', btn: 'ranking' }
+        'ranking': { panel: 'tab-ranking', btn: 'ranking' },
+        'free-cooling': { panel: 'tab-free-cooling', btn: 'free-cooling' },
+        'carbon': { panel: 'tab-carbon', btn: 'carbon' }
     };
 
     var TYPE_LABELS = {
@@ -31,6 +33,10 @@
         this.suggestions = [];
         this.pueData = [];
         this.deviceStates = [];
+        this.foulingData = [];
+        this.freeCoolingData = null;
+        this.lifePredictions = [];
+        this.carbonData = [];
     }
 
     App.prototype.init = function () {
@@ -67,6 +73,10 @@
         this.fetchDeviceStates();
         this.fetchSankey();
         this.fetchRanking();
+        this.fetchFoulingStatus();
+        this.fetchFreeCooling();
+        this.fetchLifePredictions();
+        this.fetchCarbon();
 
         this.scene3d.animate();
     };
@@ -109,6 +119,33 @@
                 case 'optimization':
                     self.suggestions.unshift(msg.data);
                     self.renderSuggestions();
+                    break;
+                case 'fouling_warning':
+                    self.foulingData = msg.data;
+                    CoolingPlatform.CDUFoulingPanel.drawFoulingList('fouling-panel', self.foulingData);
+                    var foulingDeviceIds = [];
+                    if (Array.isArray(self.foulingData)) {
+                        self.foulingData.forEach(function (f) {
+                            if (f.device_id) foulingDeviceIds.push(f.device_id);
+                        });
+                    }
+                    self.scene3d.highlightFoulingCDUs(foulingDeviceIds);
+                    break;
+                case 'free_cooling':
+                    self.freeCoolingData = msg.data;
+                    if (self.currentTab === 'free-cooling') {
+                        CoolingPlatform.FreeCoolingPanel.drawFreeCoolingPanel('free-cooling-container', self.freeCoolingData);
+                    }
+                    break;
+                case 'life_prediction':
+                    self.lifePredictions = msg.data;
+                    CoolingPlatform.LifePredictionPanel.drawLifePredictionList('life-prediction-panel', self.lifePredictions);
+                    break;
+                case 'carbon_update':
+                    self.carbonData = msg.data;
+                    if (self.currentTab === 'carbon') {
+                        CoolingPlatform.CarbonPanel.drawCarbonChart('carbon-chart', self.carbonData);
+                    }
                     break;
             }
         };
@@ -281,6 +318,67 @@
         }).catch(function () {});
     };
 
+    App.prototype.fetchFoulingStatus = function () {
+        var self = this;
+        api('/api/fouling/status').then(function (data) {
+            if (Array.isArray(data)) {
+                self.foulingData = data;
+            } else if (data && data.devices) {
+                self.foulingData = data.devices;
+            } else {
+                self.foulingData = [];
+            }
+            CoolingPlatform.CDUFoulingPanel.drawFoulingList('fouling-panel', self.foulingData);
+            var foulingDeviceIds = [];
+            self.foulingData.forEach(function (f) {
+                if (f.device_id) foulingDeviceIds.push(f.device_id);
+            });
+            self.scene3d.highlightFoulingCDUs(foulingDeviceIds);
+        }).catch(function () {});
+    };
+
+    App.prototype.fetchFreeCooling = function () {
+        var self = this;
+        api('/api/free-cooling/status').then(function (data) {
+            self.freeCoolingData = data;
+            if (self.currentTab === 'free-cooling') {
+                CoolingPlatform.FreeCoolingPanel.drawFreeCoolingPanel('free-cooling-container', data);
+            }
+        }).catch(function () {});
+    };
+
+    App.prototype.fetchLifePredictions = function () {
+        var self = this;
+        api('/api/life-predictions').then(function (data) {
+            if (Array.isArray(data)) {
+                self.lifePredictions = data;
+            } else if (data && data.predictions) {
+                self.lifePredictions = data.predictions;
+            } else {
+                self.lifePredictions = [];
+            }
+            CoolingPlatform.LifePredictionPanel.drawLifePredictionList('life-prediction-panel', self.lifePredictions);
+        }).catch(function () {});
+    };
+
+    App.prototype.fetchCarbon = function () {
+        var self = this;
+        api('/api/carbon/current').then(function (data) {
+            self.carbonCurrent = data || {};
+        }).catch(function () {});
+        api('/api/carbon/trend?hours=24').then(function (data) {
+            if (Array.isArray(data)) {
+                self.carbonData = data;
+            } else {
+                self.carbonData = [];
+            }
+            if (self.currentTab === 'carbon') {
+                CoolingPlatform.CarbonPanel.drawCarbonChart('carbon-chart', self.carbonData);
+                CoolingPlatform.CarbonPanel.drawCarbonStats('carbon-stats', self.carbonCurrent || {});
+            }
+        }).catch(function () {});
+    };
+
     App.prototype.showDeviceDetail = function (device) {
         var self = this;
         var panel = document.getElementById('device-detail-panel');
@@ -310,6 +408,28 @@
             CoolingPlatform.PUEDashboard.prototype.drawDeviceTrend('device-trend-chart', data);
         }).catch(function () {});
 
+        api('/api/life-predictions/' + device.id).then(function (data) {
+            var pred = null;
+            if (Array.isArray(data)) {
+                pred = data.find(function (p) { return p.device_id === device.id; });
+            } else if (data && data.predictions) {
+                pred = data.predictions.find(function (p) { return p.device_id === device.id; });
+            }
+            if (pred) {
+                var paramsEl = document.getElementById('device-detail-params');
+                var lifeHtml = '<div style="margin-top:8px;padding-top:8px;border-top:1px solid #1e3a5f;">';
+                lifeHtml += '<div style="color:#ffd600;font-size:12px;font-weight:600;margin-bottom:4px;">寿命预测</div>';
+                var lifePct = pred.life_remaining_pct != null ? pred.life_remaining_pct : (pred.remaining_hours && pred.total_hours ? (pred.remaining_hours / pred.total_hours) * 100 : null);
+                if (lifePct != null) {
+                    var barClass = lifePct > 40 ? 'green' : (lifePct > 20 ? 'yellow' : 'red');
+                    lifeHtml += '<div class="life-bar-container"><div class="life-bar ' + barClass + '" style="width:' + Math.max(0, Math.min(100, lifePct)).toFixed(1) + '%;"></div></div>';
+                    lifeHtml += '<div class="life-prediction-info">剩余: ' + (pred.remaining_hours != null ? pred.remaining_hours.toFixed(0) + ' h' : '-') + ' (' + lifePct.toFixed(1) + '%)</div>';
+                }
+                lifeHtml += '</div>';
+                paramsEl.innerHTML += lifeHtml;
+            }
+        }).catch(function () {});
+
         panel.classList.add('active');
     };
 
@@ -337,6 +457,10 @@
             this.fetchSankey();
         } else if (tabName === 'ranking') {
             this.fetchRanking();
+        } else if (tabName === 'free-cooling') {
+            this.fetchFreeCooling();
+        } else if (tabName === 'carbon') {
+            this.fetchCarbon();
         }
     };
 
